@@ -1,7 +1,7 @@
-# Deploy scripts from this repo to a runtime folder and register autostart.
+﻿# Deploy scripts from this repo to a runtime folder and register autostart.
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File .\scripts\deploy.ps1
-#   powershell -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Dest D:\mydoc\tools
+#   powershell -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Dest C:\Tools\remote-stream
 param(
     [string]$Dest = 'C:\Tools\remote-stream'
 )
