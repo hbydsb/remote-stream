@@ -53,6 +53,14 @@ try {
     }
 
     $authUrl = $url -replace '^https://', ("https://{0}:{1}@" -f $user, $token)
+
+    # github.com often needs a proxy in CN networks; reuse the Windows system proxy
+    $ie = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
+    if ($ie.ProxyEnable -eq 1 -and $ie.ProxyServer -and -not (git config --get http.proxy)) {
+        git config http.proxy ("http://" + $ie.ProxyServer) | Out-Null
+        Write-Output "using system proxy: $($ie.ProxyServer)"
+    }
+
     git push $authUrl HEAD:master 2>&1 | ForEach-Object { $_ }
     if ($LASTEXITCODE -ne 0) {
         Write-Output "push failed (exit $LASTEXITCODE)"

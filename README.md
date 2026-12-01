@@ -1,4 +1,4 @@
-# 远程串流：便携屏看主机
+﻿# 远程串流：便携屏看主机
 
 把主机（Windows 11 / RX 9070）的画面，串流到一块 15.6 寸便携屏上。
 链路：**主机虚拟屏 → Sunshine（AMF/HEVC）→ Wi-Fi → 安卓盒子 Moonlight → HDMI → 便携屏**。
@@ -144,6 +144,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\push.ps1
 ```
 
 脚本会用 token 推送，然后把 `origin` 重写为不含 token 的干净地址。
+
+> 如果 `github.com:443` 直连超时（国内常见），脚本会自动读取 Windows 系统代理并使用。
 
 ---
 
