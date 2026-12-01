@@ -61,9 +61,16 @@ try {
         Write-Output "using system proxy: $($ie.ProxyServer)"
     }
 
-    git push $authUrl HEAD:master 2>&1 | ForEach-Object { $_ }
-    if ($LASTEXITCODE -ne 0) {
-        Write-Output "push failed (exit $LASTEXITCODE)"
+    # git writes progress to stderr; with ErrorActionPreference=Stop PowerShell
+    # would abort on it, so relax it locally and check $LASTEXITCODE instead
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $out = git push $authUrl HEAD:master 2>&1
+    $pushCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    $out | ForEach-Object { $_ }
+    if ($pushCode -ne 0) {
+        Write-Output "push failed (exit $pushCode)"
         exit 1
     }
 
