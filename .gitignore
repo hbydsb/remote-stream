@@ -1,0 +1,26 @@
+# 日志与运行时产物
+*.log
+*.log.*
+
+# 二进制与下载物
+*.zip
+*.apk
+*.exe
+*.msi
+
+# 截图/临时图片
+*.png
+*.jpg
+
+# 本地配置（含真实 IP / 路径）
+config.psd1
+
+# 凭据（绝不入库）
+.env
+*sunshine-cred*
+*credential*
+
+# 系统文件
+Thumbs.db
+desktop.ini
+.DS_Store

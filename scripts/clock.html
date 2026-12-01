@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Latency Clock</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #000; overflow: hidden; }
+  #clock {
+    font-family: "Consolas", "Courier New", monospace;
+    font-weight: bold;
+    color: #fff;
+    font-size: 22vh;
+    line-height: 100vh;
+    text-align: center;
+    letter-spacing: 0.02em;
+    font-variant-numeric: tabular-nums;
+  }
+</style>
+</head>
+<body>
+<div id="clock">--</div>
+<script>
+  const el = document.getElementById('clock');
+  function pad(n, w) { return String(n).padStart(w, '0'); }
+  function tick() {
+    const d = new Date();
+    el.textContent =
+      pad(d.getHours(), 2) + ':' + pad(d.getMinutes(), 2) + ':' +
+      pad(d.getSeconds(), 2) + '.' + pad(d.getMilliseconds(), 3);
+    requestAnimationFrame(tick);
+  }
+  tick();
+</script>
+</body>
+</html>
