@@ -1,0 +1,12 @@
+# CursorLock 热键配置
+# 格式：名称=组合键
+# 修饰键：Ctrl / Alt / Shift / Win
+# 按键名：A-Z, 0-9, F1-F24, Left, Right, Up, Down, PageUp, PageDown,
+#         Home, End, Insert, Delete, Space, Tab, Enter, Escape, OemComma, OemPeriod
+#
+# Ctrl+Alt+Left/Right 在部分机器上被显卡/多媒体驱动占用，
+# 如果日志里出现 FAILED，换一组即可（改完重启 CursorLock.exe）。
+
+prev=Ctrl+Alt+PageUp
+next=Ctrl+Alt+PageDown
+toggle=Ctrl+Alt+M

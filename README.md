@@ -23,11 +23,11 @@
 
 | 快捷键 | 作用 |
 |---|---|
-| `Ctrl+Alt+→` | 切到下一块屏（并锁定） |
-| `Ctrl+Alt+←` | 切到上一块屏 |
+| `Ctrl+Alt+PageDown` | 切到下一块屏（并锁定） |
+| `Ctrl+Alt+PageUp` | 切到上一块屏 |
 | `Ctrl+Alt+M` | 临时解锁 / 重新锁定 |
 
-盒子离线后自动解锁。源码见 `scripts/CursorLock.cs` 与 `scripts/build-cursorlock.ps1`。
+按键可在 `cursorlock.cfg` 里改（`Ctrl+Alt+方向键` 常被显卡/多媒体驱动占用，默认改用 PageUp/PageDown）。盒子离线后自动解锁。源码见 `scripts/CursorLock.cs` 与 `scripts/build-cursorlock.ps1`。
 ### 显示模式：串流时虚拟屏自动成为主屏
 
 盒子连上后，主机把 **虚拟屏切为主显示器**：任务栏、桌面图标、多数新窗口都落到便携屏；

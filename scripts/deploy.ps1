@@ -24,6 +24,7 @@ $files = @(
     'DisplayConfig.cs',
     'CursorLock.cs',
     'cursorlock.vbs',
+    'cursorlock.cfg.example',
     'build-cursorlock.ps1'
 )
 
@@ -43,6 +44,8 @@ if (-not (Test-Path $cfgLive)) {
     Copy-Item (Join-Path $src 'config.example.psd1') $cfgLive -Force
     Write-Output "config created from example: $cfgLive (edit it!)"
 }
+
+if (-not (Test-Path (Join-Path $Dest 'cursorlock.cfg'))) { Copy-Item (Join-Path $src 'cursorlock.cfg.example') (Join-Path $Dest 'cursorlock.cfg') -Force }
 
 # autostart (no admin needed)
 $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'

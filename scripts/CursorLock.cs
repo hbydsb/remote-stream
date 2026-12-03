@@ -1,18 +1,19 @@
 ﻿// CursorLock - keep the mouse on one monitor, switch monitors with a hotkey.
 //
-// Controls:
-//   Ctrl+Alt+Left   move to the previous monitor (and lock there)
-//   Ctrl+Alt+Right  move to the next monitor (and lock there)
-//   Ctrl+Alt+M      toggle lock (locked <-> free)
+// Hotkeys (configurable in cursorlock.cfg next to the exe):
+//   prev   Ctrl+Alt+PageUp     move to the previous monitor (and lock there)
+//   next   Ctrl+Alt+PageDown   move to the next monitor (and lock there)
+//   toggle Ctrl+Alt+M          toggle lock (locked <-> free)
 //
-// Automation hook: the file next to the exe named "cursorlock.cmd" is polled
-// every 400 ms. Contents (first line):
+// Automation hook: the file "cursorlock.cmd" next to the exe is polled every
+// 400 ms. Contents (first line):
 //   lock virtual | lock physical | lock <index> | unlock | toggle
 //
 // Build:
-//   csc /target:winexe /out:CursorLock.exe CursorLock.cs
+//   csc /target:winexe /out:CursorLock.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll CursorLock.cs
 
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -24,12 +25,14 @@ static class CursorLock
     const int WM_HOTKEY = 0x0312;
     const int MOD_ALT = 0x1;
     const int MOD_CONTROL = 0x2;
-    const int VK_LEFT = 0x25;
-    const int VK_RIGHT = 0x27;
-    const int VK_M = 0x4D;
+    const int MOD_SHIFT = 0x4;
+    const int MOD_WIN = 0x8;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct POINT { public int X, Y; }
 
     [DllImport("user32.dll")] static extern bool ClipCursor(ref RECT r);
     [DllImport("user32.dll")] static extern bool ClipCursor(IntPtr r);
@@ -39,12 +42,10 @@ static class CursorLock
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
-    [StructLayout(LayoutKind.Sequential)]
-    public struct POINT { public int X, Y; }
-
     static readonly string Dir = AppDomain.CurrentDomain.BaseDirectory;
     static string CmdFile { get { return Path.Combine(Dir, "cursorlock.cmd"); } }
     static string LogFile { get { return Path.Combine(Dir, "cursorlock.log"); } }
+    static string CfgFile { get { return Path.Combine(Dir, "cursorlock.cfg"); } }
 
     static void Log(string msg)
     {
@@ -82,13 +83,93 @@ static class CursorLock
         if (index < 0 || index >= all.Length) return;
         var b = all[index].Bounds;
         var r = new RECT { Left = b.Left, Top = b.Top, Right = b.Right, Bottom = b.Bottom };
-        // clip rect must use virtual-screen coordinates; Screen.Bounds already does
         ClipCursor(ref r);
     }
 
-    public static void ReleaseClip()
+    public static void ReleaseClip() { ClipCursor(IntPtr.Zero); }
+
+    // ---------- hotkey parsing ----------
+
+    class Hotkey
     {
-        ClipCursor(IntPtr.Zero);
+        public uint Mods;
+        public uint Vk;
+        public string Text;
+    }
+
+    static readonly Dictionary<string, uint> KeyNames = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase)
+    {
+        { "Left", 0x25 }, { "Right", 0x27 }, { "Up", 0x26 }, { "Down", 0x28 },
+        { "PageUp", 0x21 }, { "PageDown", 0x22 }, { "Home", 0x24 }, { "End", 0x23 },
+        { "Insert", 0x2D }, { "Delete", 0x2E }, { "Space", 0x20 }, { "Tab", 0x09 },
+        { "Enter", 0x0D }, { "Escape", 0x1B }, { "Backspace", 0x08 },
+        { "OemComma", 0xBC }, { "OemPeriod", 0xBE }, { "OemMinus", 0xBD },
+    };
+
+    static bool TryParseHotkey(string text, out Hotkey hk)
+    {
+        hk = null;
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var parts = text.Split(new[] { '+' }, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2) return false;
+
+        uint mods = 0;
+        for (int i = 0; i < parts.Length - 1; i++)
+        {
+            switch (parts[i].Trim().ToLowerInvariant())
+            {
+                case "ctrl": case "control": mods |= MOD_CONTROL; break;
+                case "alt": mods |= MOD_ALT; break;
+                case "shift": mods |= MOD_SHIFT; break;
+                case "win": mods |= MOD_WIN; break;
+                default: return false;
+            }
+        }
+
+        string key = parts[parts.Length - 1].Trim();
+        uint vk;
+        if (!KeyNames.TryGetValue(key, out vk))
+        {
+            if (key.Length == 1 && char.IsLetter(key[0])) vk = (uint)char.ToUpperInvariant(key[0]);
+            else if (key.Length == 1 && char.IsDigit(key[0])) vk = (uint)key[0];
+            else if (key.StartsWith("F", StringComparison.OrdinalIgnoreCase))
+            {
+                int n;
+                if (int.TryParse(key.Substring(1), out n) && n >= 1 && n <= 24) vk = (uint)(0x70 + n - 1);
+                else return false;
+            }
+            else return false;
+        }
+
+        hk = new Hotkey { Mods = mods, Vk = vk, Text = text.Trim() };
+        return true;
+    }
+
+    static void LoadConfig(Hotkey[] keys)
+    {
+        TryParseHotkey("Ctrl+Alt+PageUp", out keys[0]);
+        TryParseHotkey("Ctrl+Alt+PageDown", out keys[1]);
+        TryParseHotkey("Ctrl+Alt+M", out keys[2]);
+
+        try
+        {
+            if (!File.Exists(CfgFile)) return;
+            foreach (var raw in File.ReadAllLines(CfgFile))
+            {
+                var line = raw.Trim();
+                if (line.Length == 0 || line.StartsWith("#") || line.StartsWith(";")) continue;
+                int eq = line.IndexOf('=');
+                if (eq <= 0) continue;
+                string name = line.Substring(0, eq).Trim().ToLowerInvariant();
+                string value = line.Substring(eq + 1).Trim();
+                Hotkey hk;
+                if (!TryParseHotkey(value, out hk)) { Log("cfg: bad hotkey '" + value + "'"); continue; }
+                if (name == "prev") keys[0] = hk;
+                else if (name == "next") keys[1] = hk;
+                else if (name == "toggle") keys[2] = hk;
+            }
+        }
+        catch (Exception ex) { Log("cfg error: " + ex.Message); }
     }
 
     class HiddenForm : Form
@@ -97,6 +178,8 @@ static class CursorLock
         int activeIndex = -1;
         bool locked = true;
         string lastCmd = "";
+        readonly Hotkey[] keys = new Hotkey[3];
+        readonly bool[] registered = new bool[3];
 
         public HiddenForm()
         {
@@ -105,9 +188,13 @@ static class CursorLock
             Opacity = 0;
             FormBorderStyle = FormBorderStyle.None;
 
-            RegisterHotKey(Handle, 1, MOD_CONTROL | MOD_ALT, VK_LEFT);
-            RegisterHotKey(Handle, 2, MOD_CONTROL | MOD_ALT, VK_RIGHT);
-            RegisterHotKey(Handle, 3, MOD_CONTROL | MOD_ALT, VK_M);
+            LoadConfig(keys);
+            registered[0] = RegisterHotKey(Handle, 1, keys[0].Mods, keys[0].Vk);
+            registered[1] = RegisterHotKey(Handle, 2, keys[1].Mods, keys[1].Vk);
+            registered[2] = RegisterHotKey(Handle, 3, keys[2].Mods, keys[2].Vk);
+            Log("hotkeys: prev=" + keys[0].Text + (registered[0] ? " OK" : " FAILED")
+                + ", next=" + keys[1].Text + (registered[1] ? " OK" : " FAILED")
+                + ", toggle=" + keys[2].Text + (registered[2] ? " OK" : " FAILED"));
 
             activeIndex = LockToCursorScreen();
             Log("started, active=" + activeIndex + " locked=" + locked);
@@ -207,6 +294,7 @@ static class CursorLock
     }
 
     static System.Threading.Mutex mutex;
+
     [STAThread]
     static void Main()
     {
