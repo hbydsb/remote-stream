@@ -54,11 +54,27 @@ try {
 
     $authUrl = $url -replace '^https://', ("https://{0}:{1}@" -f $user, $token)
 
-    # github.com often needs a proxy in CN networks; reuse the Windows system proxy
+    # github.com sometimes needs a proxy in CN networks; use the Windows system proxy
+    # only when its port is actually listening, otherwise go direct.
     $ie = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
-    if ($ie.ProxyEnable -eq 1 -and $ie.ProxyServer -and -not (git config --get http.proxy)) {
-        git config http.proxy ("http://" + $ie.ProxyServer) | Out-Null
-        Write-Output "using system proxy: $($ie.ProxyServer)"
+    if ($ie.ProxyEnable -eq 1 -and $ie.ProxyServer) {
+        $proxyAlive = $false
+        try {
+            $parts = $ie.ProxyServer -split ':'
+            $ph = $parts[0]
+            $pp = if ($parts.Count -gt 1) { [int]$parts[1] } else { 80 }
+            $client = New-Object System.Net.Sockets.TcpClient
+            $null = $client.ConnectAsync($ph, $pp).Wait(800)
+            $proxyAlive = $client.Connected
+            $client.Close()
+        } catch { }
+        if ($proxyAlive) {
+            git config http.proxy ("http://" + $ie.ProxyServer) | Out-Null
+            Write-Output "using system proxy: $($ie.ProxyServer)"
+        } else {
+            git config --unset http.proxy 2>$null
+            Write-Output "system proxy not listening, using direct connection"
+        }
     }
 
     # git writes progress to stderr; with ErrorActionPreference=Stop PowerShell
@@ -67,6 +83,12 @@ try {
     $ErrorActionPreference = 'Continue'
     $out = git push $authUrl HEAD:master 2>&1
     $pushCode = $LASTEXITCODE
+    if ($pushCode -ne 0) {
+        # retry once without any proxy (proxy may be half-configured)
+        git config --unset http.proxy 2>$null
+        $out = git push $authUrl HEAD:master 2>&1
+        $pushCode = $LASTEXITCODE
+    }
     $ErrorActionPreference = $prevEap
     $out | ForEach-Object { $_ }
     if ($pushCode -ne 0) {
