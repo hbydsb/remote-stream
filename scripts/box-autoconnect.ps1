@@ -91,10 +91,8 @@ function Start-Sunshine {
 }
 
 function Test-VirtualDisplay {
-    $m = Get-PnpDevice -Class Monitor -ErrorAction SilentlyContinue |
-        Where-Object { $_.FriendlyName -eq 'Generic Monitor' -and $_.Status -eq 'OK' } |
-        Select-Object -First 1
-    return [bool]$m
+    Add-Type -AssemblyName System.Windows.Forms
+    return ([System.Windows.Forms.Screen]::AllScreens.Length -gt 1)
 }
 
 function Set-CursorLock([string]$mode) {
@@ -131,10 +129,13 @@ function Prepare-Host {
 function Teardown-Host {
     if (Get-Process sunshine -ErrorAction SilentlyContinue) {
         Get-Process sunshine -ErrorAction SilentlyContinue | Stop-Process -Force
-        Log 'idle: Sunshine stopped (virtual display kept enabled)'
+        Log 'idle: Sunshine stopped'
     }
     Set-ScreenMode 'restore'
     Set-CursorLock 'unlock'
+    # remove the virtual display as well; it is re-created on demand via VDD-OnDemand
+    $v = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $vdd -Disable 2>&1
+    Log ("vdd[disable]: " + (($v | Where-Object { $_ }) | Select-Object -Last 1))
 }
 
 function Start-Moonlight {

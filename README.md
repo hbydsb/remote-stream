@@ -31,7 +31,7 @@
 ### 显示模式：串流时虚拟屏自动成为主屏
 
 盒子连上后，主机把 **虚拟屏切为主显示器**：任务栏、桌面图标、多数新窗口都落到便携屏；
-盒子离线后自动切回物理屏。
+盒子离线 10 分钟后自动回收：切回物理屏、停 Sunshine、移除虚拟屏（下次连接再按需重建）。
 
 实现用 `SetDisplayConfig`（和 Windows 设置页同一个 API）。实测 `ChangeDisplaySettingsEx`
 在这块 AMD 驱动上会被忽略：CDS_SET_PRIMARY 返回成功但主屏不变，禁用物理屏也会被拒绝。
@@ -110,7 +110,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\deploy.ps1 -Dest C:\Tools\rem
 | `SunshineExe` / `SunshineDir` | Sunshine 可执行文件与工作目录 |
 | `VddInstaller` | usbmmidd 的 `deviceinstaller64.exe` |
 | `LogDir` / `TempDir` | 日志与 adb 临时目录 |
-| `IdleTimeoutMin` | 盒子离线多久后停 Sunshine（默认 10 分钟） |
+| `IdleTimeoutMin` | 盒子离线多久后回收 Sunshine + 虚拟屏（默认 10 分钟） |
 
 `config.psd1` 已加入 `.gitignore`，不会提交真实 IP/路径。
 
