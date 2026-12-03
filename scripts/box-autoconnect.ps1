@@ -97,6 +97,17 @@ function Test-VirtualDisplay {
     return [bool]$m
 }
 
+function Set-CursorLock([string]$mode) {
+    # controls CursorLock.exe: lock virtual | lock physical | unlock
+    $cmdFile = Join-Path $logDir 'cursorlock.cmd'
+    Set-Content -Path $cmdFile -Value $mode -Encoding ASCII
+    if (-not (Get-Process CursorLock -ErrorAction SilentlyContinue)) {
+        $vbs = Join-Path $PSScriptRoot 'cursorlock.vbs'
+        if (Test-Path $vbs) { Start-Process -FilePath 'wscript.exe' -ArgumentList $vbs | Out-Null }
+    }
+    Log ("cursorlock: " + $mode)
+}
+
 function Set-ScreenMode([string]$mode) {
     $v = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $vdd -Mode $mode 2>&1
     Log ("vdd[{0}]: {1}" -f $mode, (($v | Where-Object { $_ }) | Select-Object -Last 1))
@@ -113,6 +124,7 @@ function Prepare-Host {
     }
     # only-virtual-screen mode: every new window opens on the portable display
     Set-ScreenMode 'primary'
+    Set-CursorLock 'lock virtual'
     return (Start-Sunshine)
 }
 
@@ -122,6 +134,7 @@ function Teardown-Host {
         Log 'idle: Sunshine stopped (virtual display kept enabled)'
     }
     Set-ScreenMode 'restore'
+    Set-CursorLock 'unlock'
 }
 
 function Start-Moonlight {
@@ -187,6 +200,7 @@ if (Test-BoxOnline) { $bootAct = Get-BoxActivity }
 if (($bootAct -match 'com\.limelight/\.Game') -and (Test-Sunshine) -and (Test-VirtualDisplay)) {
     Log 'box already streaming at startup - ensuring only-screen mode'
     Set-ScreenMode 'primary'
+    Set-CursorLock 'lock virtual'
     $state = 'active'
 } else {
     Log 'startup: enforcing lazy state (stop Sunshine; virtual display kept)'
@@ -231,6 +245,7 @@ while ($true) {
                 if (-not (Prepare-Host)) {
                     Log 'host preparation FAILED -> restoring displays'
                     Set-ScreenMode 'restore'
+                    Set-CursorLock 'unlock'
                     $state = 'failed'
                 } elseif (Connect-Stream) {
                     $took = [int]((Get-Date) - $script:phaseStart).TotalSeconds
@@ -239,6 +254,7 @@ while ($true) {
                 } else {
                     Log 'connect FAILED -> restoring displays, retry in 30 s'
                     Set-ScreenMode 'restore'
+                    Set-CursorLock 'unlock'
                     $state = 'failed'
                 }
                 $lastNudge = Get-Date

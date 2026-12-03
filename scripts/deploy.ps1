@@ -21,7 +21,10 @@ $files = @(
     'vdd-on.bat',
     'clock.html',
     'config.example.psd1',
-    'DisplayConfig.cs'
+    'DisplayConfig.cs',
+    'CursorLock.cs',
+    'cursorlock.vbs',
+    'build-cursorlock.ps1'
 )
 
 foreach ($f in $files) {
@@ -51,4 +54,6 @@ Write-Output "autostart: $((Get-ItemProperty $reg).BoxAutoConnect)"
 $android = Join-Path $env:USERPROFILE '.android'
 if (-not (Test-Path $android)) { New-Item -ItemType Directory -Force -Path $android | Out-Null; Write-Output "created: $android" }
 
+$build = Join-Path $src 'build-cursorlock.ps1'
+if (Test-Path $build) { & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $build -Dest $Dest }
 Write-Output 'done'
