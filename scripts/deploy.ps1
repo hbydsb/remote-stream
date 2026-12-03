@@ -20,7 +20,8 @@ $files = @(
     'box-autoconnect.vbs',
     'vdd-on.bat',
     'clock.html',
-    'config.example.psd1'
+    'config.example.psd1',
+    'DisplayConfig.cs'
 )
 
 foreach ($f in $files) {

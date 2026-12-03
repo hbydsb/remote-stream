@@ -1,9 +1,19 @@
-# VDD helper v2: ensure the usbmmidd virtual display exists and is 1920x1080@60
-# Usage: powershell -File vdd-startup.ps1 [-Disable]
-#   (no args)  -> enable virtual monitor if missing + set 1920x1080@60
-#   -Disable   -> remove the virtual monitor
+# VDD helper v5: virtual display + primary-screen switching
+#
+# Usage:
+#   vdd-startup.ps1                 -> extend: virtual 1920x1080@60 on the right, physical primary
+#   vdd-startup.ps1 -Mode primary   -> primary: virtual becomes the primary display (new windows open there)
+#   vdd-startup.ps1 -Mode restore   -> restore: physical back to primary, virtual on the right
+#   vdd-startup.ps1 -Disable        -> restore (if needed) then remove the virtual display
+#
+# Position/primary changes use SetDisplayConfig (the same API the Windows Settings app uses),
+# because ChangeDisplaySettingsEx ignores CDS_SET_PRIMARY on this GPU driver.
 
-param([switch]$Disable)
+param(
+    [ValidateSet('extend', 'primary', 'restore')]
+    [string]$Mode = 'extend',
+    [switch]$Disable
+)
 
 $ErrorActionPreference = 'SilentlyContinue'
 
@@ -11,86 +21,91 @@ $cfgPath = Join-Path $PSScriptRoot 'config.psd1'
 $cfg = @{}
 if (Test-Path $cfgPath) { $cfg = Import-PowerShellDataFile $cfgPath }
 $di = if ($cfg.VddInstaller) { $cfg.VddInstaller } else { Join-Path $PSScriptRoot 'deviceinstaller64.exe' }
+$logDir = if ($cfg.LogDir) { $cfg.LogDir } else { $PSScriptRoot }
 
-function Get-VirtualMonitor {
-    Get-PnpDevice -Class Monitor -ErrorAction SilentlyContinue |
-        Where-Object { $_.FriendlyName -eq 'Generic Monitor' -and $_.Status -eq 'OK' } |
-        Select-Object -First 1
+# ---- SetDisplayConfig helper ----
+$helper = Join-Path $PSScriptRoot 'DisplayConfig.cs'
+if (-not ('SDC' -as [type])) {
+    if (Test-Path $helper) { Add-Type -Path $helper } else { Write-Output 'vdd: DisplayConfig.cs missing'; exit 1 }
 }
 
-if ($Disable) {
-    & $di enableidd 0 2>&1 | Out-Null
-    Start-Sleep -Seconds 4
-    Add-Type -AssemblyName System.Windows.Forms
-    $w = [System.Windows.Forms.SystemInformation]::VirtualScreen.Width
-    $n = (Get-PnpDevice -Class Monitor -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'OK' } | Measure-Object).Count
-    Write-Output "vdd: disabled (virtualscreen=$w, ok_monitors=$n)"
-    exit 0
-}
-
-if (-not (Get-VirtualMonitor)) {
-    & $di enableidd 1 2>&1 | Out-Null
-    Start-Sleep -Seconds 5
-}
-
-$code = @'
-using System;
-using System.Runtime.InteropServices;
-public static class DV {
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    public struct DEVMODE {
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
-        public short dmSpecVersion; public short dmDriverVersion; public short dmSize; public short dmDriverExtra;
-        public int dmFields; public int dmPositionX; public int dmPositionY; public int dmDisplayOrientation; public int dmDisplayFixedOutput;
-        public short dmColor; public short dmDuplex; public short dmYResolution; public short dmTTOption; public short dmCollate;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
-        public short dmLogPixels; public int dmBitsPerPel; public int dmPelsWidth; public int dmPelsHeight;
-        public int dmDisplayFlags; public int dmDisplayFrequency; public int dmICMMethod; public int dmICMIntent;
-        public int dmMediaType; public int dmDitherType; public int dmReserved1; public int dmReserved2;
-        public int dmPanningWidth; public int dmPanningHeight;
+# use the helper's own enumeration: map name -> position/width via GetDisplayConfig
+function Get-Paths {
+    $map = @{}
+    $desc = [SDC]::Describe()
+    foreach ($line in ($desc -split "`n")) {
+        if ($line -match '(\\\\.\\DISPLAY\d+)\s+pos=(-?\d+),(-?\d+)\s+(\d+)x(\d+)') {
+            $map[$Matches[1]] = [pscustomobject]@{
+                Name = $Matches[1]; X = [int]$Matches[2]; Y = [int]$Matches[3]
+                W = [int]$Matches[4]; H = [int]$Matches[5]
+            }
+        }
     }
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool EnumDisplaySettings(string dev, int mode, ref DEVMODE dm);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int ChangeDisplaySettingsEx(string dev, ref DEVMODE dm, IntPtr hwnd, uint flags, IntPtr param);
+    return $map
 }
-'@
-Add-Type -TypeDefinition $code
 
-function Get-Mode($name) {
-    $dm = New-Object DV+DEVMODE
-    $dm.dmSize = [System.Runtime.InteropServices.Marshal]::SizeOf($dm)
-    if ([DV]::EnumDisplaySettings($name, -1, [ref]$dm)) { return "$($dm.dmPelsWidth)x$($dm.dmPelsHeight)@$($dm.dmDisplayFrequency)" }
+function Find-Virtual($map) {
+    foreach ($k in $map.Keys) { if ($map[$k].W -ne 2560) { return $map[$k] } }
     return $null
 }
 
-# find the virtual display: the active display that is NOT 2560x1440 (physical panel)
-$virtual = $null
-foreach ($i in 1..30) {
-    $n = "\\.\DISPLAY$i"
-    $m = Get-Mode $n
-    if (-not $m) { continue }
-    if ($m -notmatch '^2560x1440@') { $virtual = $n; break }
+function Find-Physical($map, $virtual) {
+    foreach ($k in $map.Keys) { if ($k -ne $virtual.Name) { return $map[$k] } }
+    return $null
 }
 
-if (-not $virtual) {
-    Write-Output 'vdd: virtual display not found'
-    exit 1
+function Ensure-VirtualMonitor {
+    $mon = Get-PnpDevice -Class Monitor -ErrorAction SilentlyContinue |
+        Where-Object { $_.FriendlyName -eq 'Generic Monitor' -and $_.Status -eq 'OK' } |
+        Select-Object -First 1
+    if (-not $mon) {
+        & $di enableidd 1 2>&1 | Out-Null
+        Start-Sleep -Seconds 5
+    }
 }
 
-$cur = Get-Mode $virtual
-if ($cur -eq '1920x1080@60') {
-    Write-Output "vdd: $virtual already 1920x1080@60"
+function Apply-Only($virtual) {
+    $r = [SDC]::OnlyDisplay($virtual.Name)
+    Write-Output "vdd: only-display -> $r"
+}
+
+# ---------------- commands ----------------
+
+if ($Disable) {
+    $map = Get-Paths
+    $v = Find-Virtual $map
+    $p = if ($v) { Find-Physical $map $v } else { $null }
+    if ($v -and $p) { [void][SDC]::SetPositions($p.Name, 0, 0, $v.Name, $p.W, 0) }
+    & $di enableidd 0 2>&1 | Out-Null
+    Start-Sleep -Seconds 4
+    Write-Output 'vdd: disabled'
     exit 0
 }
 
-$best = $null
-for ($mode = 0; $mode -lt 300; $mode++) {
-    $dm = New-Object DV+DEVMODE
-    $dm.dmSize = [System.Runtime.InteropServices.Marshal]::SizeOf($dm)
-    if (-not [DV]::EnumDisplaySettings($virtual, $mode, [ref]$dm)) { break }
-    if ($dm.dmPelsWidth -eq 1920 -and $dm.dmPelsHeight -eq 1080 -and $dm.dmDisplayFrequency -eq 60 -and $dm.dmBitsPerPel -eq 32) { $best = $dm; break }
-}
-if (-not $best) { Write-Output "vdd: 1920x1080@60 not available on $virtual (current $cur)"; exit 1 }
+Ensure-VirtualMonitor
+$map = Get-Paths
+$virtual = Find-Virtual $map
+if (-not $virtual) { Write-Output 'vdd: virtual display not found'; exit 1 }
+$physical = Find-Physical $map $virtual
 
-$best.dmFields = 0x80000 -bor 0x100000 -bor 0x40000 -bor 0x10000
-$rc = [DV]::ChangeDisplaySettingsEx($virtual, [ref]$best, [IntPtr]::Zero, 0x1, [IntPtr]::Zero)
-Write-Output "vdd: $virtual $cur -> 1920x1080@60 rc=$rc"
+if ($Mode -eq 'primary') {
+    if ($physical) {
+        $r = [SDC]::SetPositions($virtual.Name, 0, 0, $physical.Name, $virtual.W, 0)
+        Write-Output ("vdd: primary switch -> {0} (virtual {1} at 0,0; physical at {2},0)" -f $r, $virtual.Name, $virtual.W)
+    } else {
+        Write-Output 'vdd: no physical display, nothing to switch'
+    }
+    exit 0
+}
+
+if ($Mode -eq 'restore' -or $Mode -eq 'extend') {
+    if ($physical) {
+        $r = [SDC]::SetPositions($physical.Name, 0, 0, $virtual.Name, $physical.W, 0)
+        Write-Output ("vdd: restore -> {0} (physical {1} at 0,0; virtual at {2},0)" -f $r, $physical.Name, $physical.W)
+    } else {
+        Write-Output 'vdd: no physical display, virtual stays'
+    }
+    exit 0
+}
+
+exit 0

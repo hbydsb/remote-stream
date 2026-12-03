@@ -1,4 +1,4 @@
-# Auto-connect watcher v4 - lazy host: nothing runs until the box shows up
+﻿# Auto-connect watcher v4 - lazy host: nothing runs until the box shows up
 #
 # Flow:
 #   PC logon -> watcher idles (Sunshine stopped, virtual display removed)
@@ -91,8 +91,15 @@ function Start-Sunshine {
 }
 
 function Test-VirtualDisplay {
-    Add-Type -AssemblyName System.Windows.Forms
-    return ([System.Windows.Forms.SystemInformation]::VirtualScreen.Width -gt 3000)
+    $m = Get-PnpDevice -Class Monitor -ErrorAction SilentlyContinue |
+        Where-Object { $_.FriendlyName -eq 'Generic Monitor' -and $_.Status -eq 'OK' } |
+        Select-Object -First 1
+    return [bool]$m
+}
+
+function Set-ScreenMode([string]$mode) {
+    $v = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $vdd -Mode $mode 2>&1
+    Log ("vdd[{0}]: {1}" -f $mode, (($v | Where-Object { $_ }) | Select-Object -Last 1))
 }
 
 function Prepare-Host {
@@ -104,8 +111,8 @@ function Prepare-Host {
             if (Test-VirtualDisplay) { Log ("virtual display appeared after {0} s" -f ($i*2+2)); break }
         }
     }
-    $v = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $vdd 2>&1
-    Log ("vdd: " + (($v | Where-Object { $_ }) | Select-Object -Last 1))
+    # only-virtual-screen mode: every new window opens on the portable display
+    Set-ScreenMode 'primary'
     return (Start-Sunshine)
 }
 
@@ -114,6 +121,7 @@ function Teardown-Host {
         Get-Process sunshine -ErrorAction SilentlyContinue | Stop-Process -Force
         Log 'idle: Sunshine stopped (virtual display kept enabled)'
     }
+    Set-ScreenMode 'restore'
 }
 
 function Start-Moonlight {
@@ -177,7 +185,8 @@ Log ("initial host: sunshine={0}, vdd_monitor={1}" -f (Test-Sunshine), $mon)
 $bootAct = ''
 if (Test-BoxOnline) { $bootAct = Get-BoxActivity }
 if (($bootAct -match 'com\.limelight/\.Game') -and (Test-Sunshine) -and (Test-VirtualDisplay)) {
-    Log 'box already streaming at startup - leaving host untouched'
+    Log 'box already streaming at startup - ensuring only-screen mode'
+    Set-ScreenMode 'primary'
     $state = 'active'
 } else {
     Log 'startup: enforcing lazy state (stop Sunshine; virtual display kept)'
@@ -220,14 +229,16 @@ while ($true) {
                 if ($freshBoot) { Wait-BootCompleted 180; Start-Sleep -Seconds 8 }
 
                 if (-not (Prepare-Host)) {
-                    Log 'host preparation FAILED'
+                    Log 'host preparation FAILED -> restoring displays'
+                    Set-ScreenMode 'restore'
                     $state = 'failed'
                 } elseif (Connect-Stream) {
                     $took = [int]((Get-Date) - $script:phaseStart).TotalSeconds
                     Log "SUCCESS: streaming after $took s"
                     $state = 'active'
                 } else {
-                    Log 'connect FAILED, retry in 30 s'
+                    Log 'connect FAILED -> restoring displays, retry in 30 s'
+                    Set-ScreenMode 'restore'
                     $state = 'failed'
                 }
                 $lastNudge = Get-Date
